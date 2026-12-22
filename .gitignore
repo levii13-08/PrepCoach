@@ -1,0 +1,23 @@
+.env
+.streamlit/secrets.toml
+venv/
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.mypy_cache/
+vectorstore/
+*.sqlite3
+.DS_Store
+.idea/
+.vscode/
+
+# Automation Scripts & Temporary Files
+backdate_commits.py
+Untitled
+tmp_memory/
+vectorstore_backup/
+docs/implementation_plan.md
+
+# Large Data Files (Exceeds GitHub 100MB limit)
+*.csv
+data/jobs/*.csv

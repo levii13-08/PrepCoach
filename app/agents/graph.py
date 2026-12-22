@@ -5,7 +5,7 @@ from __future__ import annotations
 from typing import Any, Literal
 
 from app.agents.planner import plan_next_round
-from app.config import COLLECTION_TECH_DOCS, RAG_RETRIEVE_K, RAG_TOP_K
+from app.config import COLLECTION_TECH_DOCS, PUBLIC_DEMO, RAG_RETRIEVE_K, RAG_TOP_K
 from app.evaluation.evaluator import EvaluationRequest, evaluate_answer, heuristic_evaluate_answer
 from app.generation.question_generator import QuestionGenerationRequest, generate_question_set
 from app.rag.retriever import retrieve
@@ -63,11 +63,11 @@ def retriever_node(data: GraphState) -> GraphState:
         results = retrieve(
             query,
             collection=COLLECTION_TECH_DOCS,
-            k=RAG_TOP_K,
-            retrieve_k=RAG_RETRIEVE_K,
+            k=3 if PUBLIC_DEMO else RAG_TOP_K,
+            retrieve_k=8 if PUBLIC_DEMO else RAG_RETRIEVE_K,
             use_multi_query=False,
-            use_hybrid=False,
-            use_rerank=False,
+            use_hybrid=PUBLIC_DEMO,
+            use_rerank=PUBLIC_DEMO,
         )
     except Exception as exc:
         state.flags["retrieval_error"] = f"{type(exc).__name__}: {exc}"
@@ -126,7 +126,10 @@ def interviewer_node(data: GraphState) -> GraphState:
                 use_multi_query=False,
                 use_hybrid=False,
                 use_rerank=False,
-            )
+            ),
+            retrieved_context=[{
+                "content": chunk.content, "metadata": chunk.metadata,
+            } for chunk in state.retrieved_context] if PUBLIC_DEMO else None,
         )
         question = response.questions[0]
         state.question = question.question

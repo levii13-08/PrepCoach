@@ -14,13 +14,14 @@ DATA_DIR = PROJECT_ROOT / "data"
 PROCESSED_DIR = DATA_DIR / "processed"
 PROCESSED_DEV_DIR = DATA_DIR / "processed_dev"
 PROCESSED_DEMO_DIR = DATA_DIR / "processed_demo"
-VECTORSTORE_DIR = PROJECT_ROOT / "vectorstore"
+VECTORSTORE_DIR = Path(os.getenv("VECTORSTORE_DIR", PROJECT_ROOT / "vectorstore"))
+PUBLIC_DEMO = os.getenv("PREPCOACH_PUBLIC_DEMO") == "1"
 SCHEMAS_DIR = PROJECT_ROOT / "schemas"
 MEMORY_DB_PATH = Path(os.getenv("MEMORY_DB_PATH", PROJECT_ROOT / "memory.sqlite3"))
 
 # --- LLM (Groq) ---
 GROQ_API_KEY = os.getenv("GROQ_API_KEY", "")
-LLM_MODEL = os.getenv("LLM_MODEL", "llama-3.3-70b-versatile")
+LLM_MODEL = os.getenv("LLM_MODEL", "openai/gpt-oss-120b")
 LLM_MODEL_FALLBACK = os.getenv("LLM_MODEL_FALLBACK", "qwen-qwq-32b")
 LLM_TEMPERATURE = float(os.getenv("LLM_TEMPERATURE", "0.7"))
 LLM_TEMPERATURE_EVAL = float(os.getenv("LLM_TEMPERATURE_EVAL", "0"))

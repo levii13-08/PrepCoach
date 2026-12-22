@@ -162,8 +162,10 @@ def _format_context_or_warning(results: list[dict]) -> tuple[str, Optional[str]]
 def generate_question_set(
     request: QuestionGenerationRequest,
     llm_generate: Callable[[str], str] = generate,
+    *,
+    retrieved_context: Optional[list[dict]] = None,
 ) -> QuestionGenerationResponse:
-    results = retrieve(
+    results = retrieved_context if retrieved_context is not None else retrieve(
         _build_retrieval_query(request),
         collection=request.collection,
         k=RAG_TOP_K,
