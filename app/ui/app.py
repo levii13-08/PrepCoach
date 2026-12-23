@@ -106,12 +106,17 @@ def _render_sidebar() -> None:
 
 
 def _render_interview(state: InterviewState) -> None:
-    if PUBLIC_DEMO and (
-        state.flags.get("mock_llm") or any(
-            state.flags.get(flag) for flag in ("generation_error", "evaluation_error", "retrieval_error")
-        )
-    ):
-        st.info("This interview used mock or fallback output. Live scoring or grounding may be unavailable.")
+    if PUBLIC_DEMO:
+        if state.flags.get("mock_llm"):
+            st.info("This session started in mock mode. Start a new interview with Mock LLM off to use Groq.")
+        else:
+            for flag, label in (
+                ("generation_error", "The current question uses a template."),
+                ("evaluation_error", "The latest score uses the local rubric."),
+                ("retrieval_error", "The current round may lack reference material."),
+            ):
+                if reason := state.flags.get(flag):
+                    st.warning(f"{label} {reason}")
     st.subheader("Interview Session")
     metrics = st.columns(4)
     metrics[0].metric("Session", state.session_id[:8])

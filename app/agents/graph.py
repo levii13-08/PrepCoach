@@ -8,6 +8,7 @@ from app.agents.planner import plan_next_round
 from app.config import COLLECTION_TECH_DOCS, PUBLIC_DEMO, RAG_RETRIEVE_K, RAG_TOP_K
 from app.evaluation.evaluator import EvaluationRequest, evaluate_answer, heuristic_evaluate_answer
 from app.generation.question_generator import QuestionGenerationRequest, generate_question_set
+from app.llm.demo_quota import DemoQuotaExceeded
 from app.rag.retriever import retrieve
 from app.schemas.data_models import RoleCode
 from app.schemas.interview_state import (
@@ -24,6 +25,19 @@ except ImportError:
     StateGraph = None
 
 GraphState = dict[str, Any]
+
+
+def _failure_reason(exc: Exception) -> str:
+    if isinstance(exc, DemoQuotaExceeded):
+        return "The demo reached its local request or token limit. Try again in a minute."
+    status = getattr(exc, "status_code", None)
+    if status in (401, 403):
+        return "Groq rejected access. Check the API key and model permissions."
+    if status == 429:
+        return "Groq rate-limited the request. Try again later."
+    if status in (400, 404):
+        return "Groq rejected the model or request configuration."
+    return f"The live request failed ({type(exc).__name__})."
 
 
 def _state(data: GraphState) -> InterviewState:
@@ -52,6 +66,7 @@ def planner_node(data: GraphState) -> GraphState:
 
 def retriever_node(data: GraphState) -> GraphState:
     state = _state(data)
+    state.flags.pop("retrieval_error", None)
     if state.flags.get("mock_llm", False):
         state.retrieved_context = []
         state.flags["retrieval_warning"] = "Retrieval skipped for mock LLM mode."
@@ -70,7 +85,7 @@ def retriever_node(data: GraphState) -> GraphState:
             use_rerank=PUBLIC_DEMO,
         )
     except Exception as exc:
-        state.flags["retrieval_error"] = f"{type(exc).__name__}: {exc}"
+        state.flags["retrieval_error"] = "The reference corpus could not be searched."
         results = []
 
     state.retrieved_context = [
@@ -106,6 +121,7 @@ def _mock_question(state: InterviewState) -> tuple[str, list[str], str]:
 
 def interviewer_node(data: GraphState) -> GraphState:
     state = _state(data)
+    state.flags.pop("generation_error", None)
 
     if state.flags.get("mock_llm", False):
         question, expected_points, source = _mock_question(state)
@@ -142,7 +158,7 @@ def interviewer_node(data: GraphState) -> GraphState:
         state.question = question
         state.expected_points = expected_points
         state.flags["question_source"] = source
-        state.flags["generation_error"] = f"{type(exc).__name__}: {exc}"
+        state.flags["generation_error"] = _failure_reason(exc)
 
     state.flags["awaiting_answer"] = True
     return _dump(state)
@@ -156,6 +172,7 @@ def wait_answer_node(data: GraphState) -> GraphState:
 
 def evaluator_node(data: GraphState) -> GraphState:
     state = _state(data)
+    state.flags.pop("evaluation_error", None)
     answer = (state.user_answer or "").strip()
     request = EvaluationRequest(
         question=state.question or "",
@@ -174,7 +191,7 @@ def evaluator_node(data: GraphState) -> GraphState:
             state.scores = evaluate_answer(request)
         except Exception as exc:
             state.scores = heuristic_evaluate_answer(request)
-            state.flags["evaluation_error"] = f"{type(exc).__name__}: {exc}"
+            state.flags["evaluation_error"] = _failure_reason(exc)
 
     state.current_round += 1
     topic_key = state.topic.value if state.topic else state.round_type.value

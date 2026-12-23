@@ -6,6 +6,10 @@ import time
 from app.config import MEMORY_DB_PATH
 
 
+class DemoQuotaExceeded(RuntimeError):
+    """The public app's local quota rejected a request."""
+
+
 def reserve_attempt(prompt: str) -> None:
     now = time.time()
     # UTF-8 length is conservative for byte-based tokenization.
@@ -21,5 +25,5 @@ def reserve_attempt(prompt: str) -> None:
                 (now - window,),
             ).fetchone()
             if count >= request_limit or used + tokens > token_limit:
-                raise RuntimeError("Live interview quota is temporarily unavailable.")
+                raise DemoQuotaExceeded("Live interview quota is temporarily unavailable.")
         db.execute("INSERT INTO attempts VALUES (?, ?)", (now, tokens))
