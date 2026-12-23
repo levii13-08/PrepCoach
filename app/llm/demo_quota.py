@@ -5,6 +5,8 @@ import time
 
 from app.config import MEMORY_DB_PATH
 
+MAX_COMPLETION_TOKENS = 1024
+
 
 class DemoQuotaExceeded(RuntimeError):
     """The public app's local quota rejected a request."""
@@ -12,8 +14,11 @@ class DemoQuotaExceeded(RuntimeError):
 
 def reserve_attempt(prompt: str) -> None:
     now = time.time()
-    # UTF-8 length is conservative for byte-based tokenization.
-    tokens = len(prompt.encode("utf-8")) + 1024 + 128
+    import tiktoken
+
+    # GPT-OSS uses the o200k vocabulary. Leave headroom for chat framing.
+    encoding = tiktoken.get_encoding("o200k_base")
+    tokens = len(encoding.encode_ordinary(prompt)) + MAX_COMPLETION_TOKENS + 256
     MEMORY_DB_PATH.parent.mkdir(parents=True, exist_ok=True)
     with sqlite3.connect(MEMORY_DB_PATH.with_name("demo_quota.sqlite3")) as db:
         db.execute("BEGIN IMMEDIATE")

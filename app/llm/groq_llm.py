@@ -1,7 +1,7 @@
 from langchain_groq import ChatGroq
 
 from app.config import GROQ_API_KEY, LLM_MODEL, LLM_TEMPERATURE, LLM_TEMPERATURE_EVAL, PUBLIC_DEMO
-from app.llm.demo_quota import reserve_attempt
+from app.llm.demo_quota import MAX_COMPLETION_TOKENS, reserve_attempt
 
 _PLACEHOLDER_KEYS = {
     "",
@@ -29,7 +29,7 @@ def _build_llm(*, temperature: float) -> ChatGroq:
         model=LLM_MODEL,
         temperature=temperature,
         api_key=_require_groq_key(),
-        **({"max_tokens": 1024, "max_retries": 0, "timeout": 20} if PUBLIC_DEMO else {}),
+        **({"max_tokens": MAX_COMPLETION_TOKENS, "max_retries": 0, "timeout": 20} if PUBLIC_DEMO else {}),
     )
 
 
