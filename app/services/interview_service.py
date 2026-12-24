@@ -6,7 +6,7 @@ from typing import Optional
 
 from pydantic import BaseModel, Field
 
-from app.agents.graph import start_round, submit_answer
+from app.agents.graph import interviewer_node, start_round, submit_answer
 from app.coaching.coach import build_learning_roadmap
 from app.coaching.skill_gap import analyze_state_against_job
 from app.data_access import find_job_by_id, find_matching_job
@@ -79,11 +79,23 @@ def answer_interview(
         return _enrich_state(state, request.dataset, request.db_path)
 
     state = submit_answer(state, request.answer)
+    if state.flags.get("evaluation_error"):
+        save_session(state, db_path=request.db_path)
+        return state
+    state = _enrich_state(state, request.dataset, request.db_path)
     save_session(state, db_path=request.db_path)
     if state.session_status != SessionStatus.COMPLETED:
         state = start_round(state)
         save_session(state, db_path=request.db_path)
-    return _enrich_state(state, request.dataset, request.db_path)
+    return state
+
+
+def retry_question(session_id: str, db_path: Optional[str] = None) -> InterviewState:
+    state = load_session(session_id, db_path=db_path)
+    if state.session_status == SessionStatus.ACTIVE and state.flags.get("generation_error"):
+        state = InterviewState.model_validate(interviewer_node(state.model_dump(mode="python")))
+        save_session(state, db_path=db_path)
+    return state
 
 
 def get_session(session_id: str, db_path: Optional[str] = None) -> InterviewState:

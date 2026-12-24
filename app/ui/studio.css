@@ -1,0 +1,43 @@
+.pc-track {
+    background: #39393e;
+    height: 4px;
+    border-radius: 4px;
+    overflow: hidden;
+}
+.pc-track > div {
+    height: 100%;
+    background: #ff5965;
+    border-radius: inherit;
+}
+[class*="st-key-pc-feedback"] {
+    background: #202023;
+    padding: 1rem 1.25rem;
+    border-left: 3px solid #e54b57;
+    border-radius: 8px;
+}
+[data-testid="stAlert"] [role="alert"] {
+    background: rgba(230, 181, 105, .09);
+    color: #f2d5ac;
+    border-radius: 9px;
+}
+@media (prefers-reduced-motion: no-preference) {
+    @keyframes pc-question {
+        from { opacity: 0; transform: translateY(6px); }
+        to { opacity: 1; transform: translateY(0); }
+    }
+    @keyframes pc-feedback {
+        from { opacity: 0; }
+        to { opacity: 1; }
+    }
+    @keyframes pc-progress {
+        from { width: var(--start); }
+    }
+    .st-key-pc-question-enter { animation: pc-question 200ms ease-out; }
+    .st-key-pc-feedback-enter { animation: pc-feedback 220ms ease-out; }
+    .pc-progress-enter > div { animation: pc-progress 240ms ease-out; }
+    .stButton button {
+        transition: transform 150ms ease, background-color 180ms ease, border-color 180ms ease;
+    }
+    .stButton button:enabled:hover { transform: translateY(-2px); border-color: #ff6672; }
+    .stButton button:enabled:active { transform: translateY(0) scale(.98); }
+}

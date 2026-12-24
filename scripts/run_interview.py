@@ -100,6 +100,9 @@ def main() -> None:
         if state.session_status == SessionStatus.COMPLETED:
             break
 
+        if state.flags.get("generation_error"):
+            print(state.flags["generation_error"])
+            return
         round_number = state.current_round + 1
         print(f"Round {round_number}/{state.max_rounds}")
         print(f"Topic: {state.topic.value if state.topic else 'general'}")
@@ -114,6 +117,9 @@ def main() -> None:
 
         state = submit_answer(state, answer)
         save_session(state, db_path=db_path)
+        if state.flags.get("evaluation_error"):
+            print(state.flags["evaluation_error"])
+            return
         print(f"Score: {state.scores.total}/10")
         print(f"Feedback: {state.scores.feedback}\n")
 
@@ -126,7 +132,7 @@ def main() -> None:
     if state.flags.get("generation_error"):
         print(f"Generation fallback reason: {state.flags['generation_error']}")
     if state.flags.get("evaluation_error"):
-        print(f"Evaluation fallback reason: {state.flags['evaluation_error']}")
+        print(f"Evaluation pending: {state.flags['evaluation_error']}")
 
     target_job = None
     if state.target_job_id:

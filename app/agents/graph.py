@@ -142,6 +142,7 @@ def _mock_question(state: InterviewState) -> tuple[str, list[str], str]:
 def interviewer_node(data: GraphState) -> GraphState:
     state = _state(data)
     state.flags.pop("generation_error", None)
+    state.flags.pop("generation_retry_at", None)
 
     if state.flags.get("mock_llm", False):
         question, expected_points, source = _mock_question(state)
@@ -174,11 +175,12 @@ def interviewer_node(data: GraphState) -> GraphState:
         if response.retrieval_warning:
             state.flags["retrieval_warning"] = response.retrieval_warning
     except Exception as exc:
-        question, expected_points, source = _mock_question(state)
-        state.question = question
-        state.expected_points = expected_points
-        state.flags["question_source"] = source
+        state.question = None
+        state.flags["awaiting_answer"] = False
         state.flags["generation_error"] = _failure_reason(exc)
+        if isinstance(exc, DemoQuotaExceeded):
+            state.flags["generation_retry_at"] = exc.retry_at
+        return _dump(state)
 
     state.flags["awaiting_answer"] = True
     return _dump(state)
@@ -186,13 +188,14 @@ def interviewer_node(data: GraphState) -> GraphState:
 
 def wait_answer_node(data: GraphState) -> GraphState:
     state = _state(data)
-    state.flags["awaiting_answer"] = True
+    state.flags["awaiting_answer"] = bool(state.question)
     return _dump(state)
 
 
 def evaluator_node(data: GraphState) -> GraphState:
     state = _state(data)
     state.flags.pop("evaluation_error", None)
+    state.flags.pop("evaluation_retry_at", None)
     answer = (state.user_answer or "").strip()
     request = EvaluationRequest(
         question=state.question or "",
@@ -210,8 +213,10 @@ def evaluator_node(data: GraphState) -> GraphState:
         try:
             state.scores = evaluate_answer(request)
         except Exception as exc:
-            state.scores = heuristic_evaluate_answer(request)
             state.flags["evaluation_error"] = _failure_reason(exc)
+            if isinstance(exc, DemoQuotaExceeded):
+                state.flags["evaluation_retry_at"] = exc.retry_at
+            return _dump(state)
 
     state.current_round += 1
     topic_key = state.topic.value if state.topic else state.round_type.value
@@ -261,7 +266,10 @@ def build_graph():
     graph.add_edge("retriever", "interviewer")
     graph.add_edge("interviewer", "wait_answer")
     graph.add_conditional_edges("wait_answer", route_after_wait_answer, {"evaluator": "evaluator", "__end__": END})
-    graph.add_edge("evaluator", "planner")
+    graph.add_conditional_edges(
+        "evaluator", lambda data: END if _state(data).flags.get("evaluation_error") else "planner",
+        {"planner": "planner", "__end__": END},
+    )
     return graph.compile()
 
 
@@ -276,5 +284,7 @@ def start_round(state: InterviewState) -> InterviewState:
 
 
 def submit_answer(state: InterviewState, answer: str) -> InterviewState:
+    if not state.question or state.session_status != SessionStatus.ACTIVE:
+        raise ValueError("No active question to score.")
     state.user_answer = answer
     return _state(evaluator_node(_dump(state)))

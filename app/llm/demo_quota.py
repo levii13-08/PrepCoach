@@ -12,6 +12,10 @@ MAX_COMPLETION_TOKENS = 1024
 class DemoQuotaExceeded(RuntimeError):
     """The public app's local quota rejected a request."""
 
+    def __init__(self, message: str, retry_at: float | None = None):
+        super().__init__(message)
+        self.retry_at = retry_at
+
 
 def reserve_attempt(prompt: str) -> tuple[int, float]:
     import tiktoken
@@ -42,7 +46,7 @@ def reserve_attempt(prompt: str) -> tuple[int, float]:
         if retry_at > now:
             seconds = math.ceil(retry_at - now)
             wait = f"{seconds} sec" if seconds < 60 else f"{math.ceil(seconds / 60)} min"
-            raise DemoQuotaExceeded(f"Shared demo limit reached. Try again in {wait}.")
+            raise DemoQuotaExceeded(f"Shared demo limit reached. Try again in {wait}.", retry_at)
         row = db.execute("INSERT INTO attempts VALUES (?, ?)", (now, tokens))
         return row.lastrowid, now
 

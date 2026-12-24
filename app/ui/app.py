@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import math
+import time
 import sys
 from concurrent.futures import Future, ThreadPoolExecutor
 from uuid import uuid4
@@ -24,6 +26,7 @@ from app.services.interview_service import (
     StartInterviewRequest,
     answer_interview,
     begin_interview,
+    retry_question,
 )
 
 st.set_page_config(page_title="PrepCoach", page_icon="PC", layout="wide")
@@ -55,7 +58,7 @@ def _start_interview() -> None:
         difficulty=Difficulty(st.session_state["difficulty_value"]),
         topic=Topic(topic_value) if topic_value != "auto" else None,
         dataset=st.session_state["dataset_value"],
-        mock_llm=st.session_state["mock_value"],
+        mock_llm=False if PUBLIC_DEMO else st.session_state["mock_value"],
     )
     try:
         if PUBLIC_DEMO and not request.mock_llm and not _prepare_demo().done():
@@ -65,6 +68,7 @@ def _start_interview() -> None:
     except Exception:
         st.session_state["error_message"] = "Could not start the interview. Please try again."
         return
+    st.session_state["answer_value"] = ""
     st.session_state["error_message"] = None
 
 
@@ -78,19 +82,48 @@ def _submit_answer() -> None:
         st.session_state["error_message"] = "Please limit your answer to 2,000 characters."
         return
     try:
-        next_state = answer_interview(
-            current_state.session_id,
-            AnswerInterviewRequest(
-                answer=answer,
-                dataset=st.session_state["dataset_value"],
-            ),
-        )
+        with st.spinner("Scoring your answer…"):
+            next_state = answer_interview(
+                current_state.session_id,
+                AnswerInterviewRequest(
+                    answer=answer,
+                    dataset=st.session_state["dataset_value"],
+                ),
+            )
     except Exception:
         st.session_state["error_message"] = "Could not save your answer. Please try again."
         return
     st.session_state["interview_state"] = next_state
-    st.session_state["answer_value"] = ""
+    if not next_state.flags.get("evaluation_error"):
+        st.session_state["answer_value"] = ""
     st.session_state["error_message"] = None
+
+
+def _retry_question() -> None:
+    try:
+        with st.spinner("Preparing the question…"):
+            st.session_state["interview_state"] = retry_question(st.session_state["interview_state"].session_id)
+        st.session_state["error_message"] = None
+    except Exception:
+        st.session_state["error_message"] = "Could not load the question. Please retry."
+
+
+@st.fragment(run_every=1)
+def _countdown(deadline: float) -> None:
+    seconds = math.ceil(deadline - time.time())
+    if seconds <= 0:
+        st.rerun()
+    st.caption(f"Shared demo quota · Retry available in {seconds // 60}:{seconds % 60:02d}")
+
+
+def _waiting(state: InterviewState, stage: str) -> bool:
+    deadline = state.flags.get(f"{stage}_retry_at")
+    if deadline and deadline > time.time():
+        _countdown(deadline)
+        return True
+    if not deadline and state.flags.get(f"{stage}_error"):
+        st.caption(state.flags[f"{stage}_error"])
+    return False
 
 
 def _render_sidebar() -> None:
@@ -103,46 +136,78 @@ def _render_sidebar() -> None:
         st.session_state["dataset_value"] = "demo"
         st.caption("Dataset: curated demo profile")
         live_available = has_valid_groq_key()
-        st.toggle("Mock LLM", value=not PUBLIC_DEMO or not live_available, key="mock_value",
-                  disabled=PUBLIC_DEMO and not live_available)
+        if PUBLIC_DEMO:
+            st.caption("Live AI scoring" if live_available else "Live scoring needs a Groq key in app settings.")
+        else:
+            st.toggle("Mock LLM", value=True, key="mock_value")
         st.number_input("Rounds", min_value=1, max_value=3 if PUBLIC_DEMO else 10,
                         value=3, step=1, key="rounds_value")
         if PUBLIC_DEMO:
             st.caption("Interview history is temporary. Avoid entering personal information.")
         else:
             st.text_input("User ID", key="user_id")
-        st.button("Start Interview", use_container_width=True, on_click=_start_interview)
+        active = st.session_state.get("interview_state")
+        pending = active and active.flags.get("evaluation_error")
+        st.button("Start Interview", use_container_width=True, on_click=_start_interview,
+                  disabled=bool(pending) or (PUBLIC_DEMO and not live_available))
+
+
+def _motion_key(kind: str, state: InterviewState, index: int) -> str:
+    event = (state.session_id, index)
+    key = f"last_{kind}"
+    fresh = st.session_state.get(key) != event
+    st.session_state[key] = event
+    return f"pc-{kind}" + ("-enter" if fresh else "")
 
 
 def _render_interview(state: InterviewState) -> None:
-    if PUBLIC_DEMO:
-        if state.flags.get("mock_llm"):
-            st.info("This session started in mock mode. Start a new interview with Mock LLM off to use Groq.")
-        else:
-            for flag, label in (
-                ("generation_error", "The current question uses a template."),
-                ("evaluation_error", "The latest score uses the local rubric."),
-                ("retrieval_error", "The current round may lack reference material."),
-            ):
-                if reason := state.flags.get(flag):
-                    st.warning(f"{label} {reason}")
+    if state.flags.get("mock_llm"):
+        st.info("Practice mode · Scores use the local rubric.")
+    if state.flags.get("retrieval_error"):
+        st.warning("Reference material is unavailable for this question.")
     st.subheader("Interview Session")
     metrics = st.columns(4)
     metrics[0].metric("Session", state.session_id[:8])
-    metrics[1].metric("Round", f"{state.current_round}/{state.max_rounds}")
+    active = state.session_status == SessionStatus.ACTIVE
+    number = state.current_round + int(active)
+    metrics[1].metric("Round", f"{number}/{state.max_rounds}")
+    progress = 100 * number / state.max_rounds
+    previous = 100 * (number - 1) / state.max_rounds
+    bar = _motion_key("progress", state, number)
+    metrics[1].markdown(
+        f'<div class="pc-track {bar}" aria-hidden="true"><div style="width:{progress}%;'
+        f'--start:{previous}%"></div></div>', unsafe_allow_html=True,
+    )
     metrics[2].metric("Difficulty", state.difficulty.value)
-    metrics[3].metric("Status", state.session_status.value)
+    status = state.session_status.value
+    if state.flags.get("evaluation_error"):
+        status = "Scoring paused"
+    elif state.flags.get("generation_error"):
+        status = "Waiting"
+    metrics[3].metric("Status", status)
 
-    if state.question and state.session_status == SessionStatus.ACTIVE:
-        st.markdown("### Current Question")
-        st.write(state.question)
+    if active and state.flags.get("generation_error"):
+        st.warning("Your score is saved. Retry to load the next question." if state.history
+                   else "Your first live question is pending.")
+        st.button("Retry question", disabled=_waiting(state, "generation"), on_click=_retry_question)
+
+    if state.question and active:
+        with st.container(key=_motion_key("question", state, number)):
+            st.markdown("### Current Question")
+            st.write(state.question)
         st.text_area("Your answer", key="answer_value", height=180)
-        st.button("Submit Answer", type="primary", on_click=_submit_answer)
+        pending = state.flags.get("evaluation_error")
+        if pending:
+            st.warning("Your answer is saved in this session. Retry live scoring to continue.")
+        st.button("Retry live scoring" if pending else "Submit Answer", type="primary",
+                  disabled=_waiting(state, "evaluation"), on_click=_submit_answer)
 
-    if state.scores is not None:
-        st.markdown("### Latest Feedback")
-        st.write(f"Score: {state.scores.total}/10")
-        st.write(state.scores.feedback)
+    if state.history:
+        latest = state.history[-1]
+        with st.container(key=_motion_key("feedback", state, latest.round)):
+            st.markdown(f"### Round {latest.round} feedback")
+            st.markdown(f"**{latest.scores.total}/10**")
+            st.write(latest.scores.feedback)
 
     if state.history:
         st.markdown("### History")
@@ -172,11 +237,13 @@ def main() -> None:
         except Exception:
             st.error("The interview corpus is temporarily unavailable.")
             return
+    css = Path(__file__).with_name("studio.css").read_text(encoding="utf-8")
+    st.markdown(f"<style>{css}</style>", unsafe_allow_html=True)
     _init_state()
     _render_sidebar()
 
     st.title("PrepCoach Interview Studio")
-    st.caption("Run real or mock interview sessions, then inspect feedback and coaching in one place.")
+    st.caption("Practice interview questions and get feedback after each answer.")
 
     if st.session_state.get("error_message"):
         st.error(st.session_state["error_message"])

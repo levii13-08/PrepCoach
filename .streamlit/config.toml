@@ -4,3 +4,9 @@ runOnSave = false
 
 [browser]
 gatherUsageStats = false
+
+[theme]
+base = "dark"
+primaryColor = "#d33a47"
+backgroundColor = "#161617"
+secondaryBackgroundColor = "#242426"
