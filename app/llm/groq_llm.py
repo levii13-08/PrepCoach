@@ -1,7 +1,7 @@
 from langchain_groq import ChatGroq
 
 from app.config import GROQ_API_KEY, LLM_MODEL, LLM_TEMPERATURE, LLM_TEMPERATURE_EVAL, PUBLIC_DEMO
-from app.llm.demo_quota import MAX_COMPLETION_TOKENS, reserve_attempt
+from app.llm.demo_quota import MAX_COMPLETION_TOKENS, record_usage, reserve_attempt
 
 _PLACEHOLDER_KEYS = {
     "",
@@ -33,15 +33,19 @@ def _build_llm(*, temperature: float) -> ChatGroq:
     )
 
 
-def generate(prompt: str) -> str:
-    if PUBLIC_DEMO:
-        reserve_attempt(prompt)
-    response = _build_llm(temperature=LLM_TEMPERATURE).invoke(prompt)
+def _invoke(prompt: str, temperature: float) -> str:
+    client = _build_llm(temperature=temperature)
+    reservation = reserve_attempt(prompt) if PUBLIC_DEMO else None
+    response = client.invoke(prompt)
+    if reservation:
+        usage = getattr(response, "usage_metadata", None) or response.response_metadata.get("token_usage", {})
+        record_usage(reservation, usage.get("total_tokens") or 0)
     return response.content
+
+
+def generate(prompt: str) -> str:
+    return _invoke(prompt, LLM_TEMPERATURE)
 
 
 def generate_eval(prompt: str) -> str:
-    if PUBLIC_DEMO:
-        reserve_attempt(prompt)
-    response = _build_llm(temperature=LLM_TEMPERATURE_EVAL).invoke(prompt)
-    return response.content
+    return _invoke(prompt, LLM_TEMPERATURE_EVAL)

@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from functools import lru_cache
+from threading import Lock
 from typing import Any, Literal
 
 from app.agents.planner import plan_next_round
@@ -29,7 +31,7 @@ GraphState = dict[str, Any]
 
 def _failure_reason(exc: Exception) -> str:
     if isinstance(exc, DemoQuotaExceeded):
-        return "The demo reached its local request or token limit. Try again in a minute."
+        return str(exc)
     status = getattr(exc, "status_code", None)
     if status in (401, 403):
         return "Groq rejected access. Check the API key and model permissions."
@@ -64,6 +66,24 @@ def planner_node(data: GraphState) -> GraphState:
     return _dump(plan_next_round(state))
 
 
+_search_lock = Lock()
+
+
+@lru_cache(maxsize=64)
+def _demo_references(query: str) -> list[dict]:
+    # Only public role/topic/difficulty combinations enter this cache.
+    return retrieve(
+        query, collection=COLLECTION_TECH_DOCS, k=3, retrieve_k=8,
+        use_multi_query=False, use_hybrid=True, use_rerank=True,
+    )
+
+
+def search_demo_references(query: str) -> list[dict]:
+    # Serialize cold model loading across the warmup and visitor threads.
+    with _search_lock:
+        return _demo_references(query)
+
+
 def retriever_node(data: GraphState) -> GraphState:
     state = _state(data)
     state.flags.pop("retrieval_error", None)
@@ -75,14 +95,14 @@ def retriever_node(data: GraphState) -> GraphState:
     query = f"{_role_label(state.role)} {state.topic.value if state.topic else ''} {state.difficulty.value} interview question"
 
     try:
-        results = retrieve(
+        results = search_demo_references(query) if PUBLIC_DEMO else retrieve(
             query,
             collection=COLLECTION_TECH_DOCS,
-            k=3 if PUBLIC_DEMO else RAG_TOP_K,
-            retrieve_k=8 if PUBLIC_DEMO else RAG_RETRIEVE_K,
+            k=RAG_TOP_K,
+            retrieve_k=RAG_RETRIEVE_K,
             use_multi_query=False,
-            use_hybrid=PUBLIC_DEMO,
-            use_rerank=PUBLIC_DEMO,
+            use_hybrid=False,
+            use_rerank=False,
         )
     except Exception as exc:
         state.flags["retrieval_error"] = "The reference corpus could not be searched."

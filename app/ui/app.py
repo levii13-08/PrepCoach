@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import sys
+from concurrent.futures import Future, ThreadPoolExecutor
 from uuid import uuid4
 from pathlib import Path
 
@@ -13,6 +14,7 @@ if str(PROJECT_ROOT) not in sys.path:
     sys.path.insert(0, str(PROJECT_ROOT))
 
 from app.config import PUBLIC_DEMO
+from app.agents.graph import search_demo_references
 from app.llm.groq_llm import has_valid_groq_key
 from app.ui.demo_index import restore_demo_index
 from app.schemas.data_models import Difficulty, RoleCode, Topic
@@ -35,9 +37,13 @@ def _init_state() -> None:
 
 
 @st.cache_resource
-def _prepare_demo() -> bool:
+def _prepare_demo() -> Future:
     restore_demo_index()
-    return True
+    # Run a corpus-only search while the visitor chooses interview settings.
+    pool = ThreadPoolExecutor(max_workers=1)
+    warmup = pool.submit(search_demo_references, "Machine Learning Engineer ml medium interview question")
+    pool.shutdown(wait=False)
+    return warmup
 
 
 def _start_interview() -> None:
@@ -52,7 +58,10 @@ def _start_interview() -> None:
         mock_llm=st.session_state["mock_value"],
     )
     try:
-        st.session_state["interview_state"] = begin_interview(request)
+        if PUBLIC_DEMO and not request.mock_llm and not _prepare_demo().done():
+            st.info("Loading the interview models for the first visitor. Your question will appear automatically.")
+        with st.spinner("Preparing your first question…"):
+            st.session_state["interview_state"] = begin_interview(request)
     except Exception:
         st.session_state["error_message"] = "Could not start the interview. Please try again."
         return
